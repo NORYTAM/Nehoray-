@@ -1,4 +1,4 @@
-name: Build Android APK (local, no Expo account)
+name: Build Android Test APK (standalone)
 
 on:
   workflow_dispatch:
@@ -28,12 +28,13 @@ concurrency:
 
 jobs:
   build:
-    name: Build installable Android debug APK
+    name: Build separate installable test APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY || vars.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -69,22 +70,63 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
+      - name: Verify public Supabase client configuration
+        shell: bash
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Missing EXPO_PUBLIC_SUPABASE_ANON_KEY repository secret or variable (public anon/publishable key only, never service-role). A standalone app cannot start without it."
+            exit 1
+          fi
+          node - <<'NODE'
+          const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+          let valid = key.startsWith("sb_publishable_");
+          try {
+            const claims = JSON.parse(Buffer.from(key.split(".")[1], "base64url").toString());
+            valid = claims.role === "anon" && (!claims.exp || claims.exp > Date.now() / 1000);
+          } catch {}
+          if (!valid) throw new Error("Use a valid public Supabase anon or publishable key, not a privileged key.");
+          NODE
+
+      - name: Set separate test application identity (build only)
+        run: |
+          node - <<'NODE'
+          const fs = require("fs");
+          const config = JSON.parse(fs.readFileSync("app.json", "utf8"));
+          config.expo.name = "Zivug Mishamayim Test";
+          config.expo.android.package = "com.zivugmishamayim.test";
+          config.expo.scheme = "shiduchimapp-test";
+          delete config.expo.android.intentFilters;
+          fs.writeFileSync("app.json", JSON.stringify(config, null, 2));
+          NODE
+
+      - name: Type-check application
+        run: npx tsc --noEmit
+
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install --non-interactive
 
-      - name: Build installable APK
+      - name: Build standalone APK with bundled JavaScript
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleRelease
 
-      - name: Verify APK
-        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify APK identity, signature and bundled JavaScript
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.zivugmishamayim.test'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          unzip -Z1 "$APK" | grep -Fx 'assets/index.android.bundle'
+          mkdir -p artifacts
+          cp "$APK" artifacts/Zivug-Mishamayim-Test.apk
+          sha256sum artifacts/Zivug-Mishamayim-Test.apk
 
-      - name: Upload APK
+      - name: Upload verified test APK
         uses: actions/upload-artifact@v4
         with:
-          name: zivug-mishamayim-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Zivug-Mishamayim-Test-APK
+          path: artifacts/Zivug-Mishamayim-Test.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
