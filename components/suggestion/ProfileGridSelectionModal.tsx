@@ -3,6 +3,8 @@ import { router } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
+  Platform,
   Modal,
   ScrollView,
   StyleSheet,
@@ -10,15 +12,15 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  ViewStyle,
 } from "react-native";
-import { useProfileGridLayout } from "../../hooks/useProfileGridLayout";
 import { useViewedPictureIds } from "../../hooks/useViewedPictureIds";
 import { profileService } from "../../lib/profileService";
 import { supabase } from "../../lib/supabase";
 import { calculateAge } from "../../lib/utils";
 import { FilterState, Profile } from "../../types/homeTypes";
 import FilterModal from "../home/FilterModal";
-import ProfileCard from "../home/ProfileCard";
+import { SeenPhotoTile } from "../profile/SeenPhotoTile";
 
 interface ProfileGridSelectionModalProps {
   visible: boolean;
@@ -73,6 +75,96 @@ const DEFAULT_FILTER_STATE: FilterState = {
   wearsBlackHat: null,
 };
 
+// This card belongs only to the match selection screen. The shared home card
+// and all selection, navigation, and photo privacy behavior stay unchanged.
+function SelectionProfileCard({
+  profile,
+  onSelect,
+  onView,
+}: {
+  profile: Profile;
+  onSelect: (profile: Profile) => void;
+  onView: (profile: Profile) => void;
+}) {
+  const [imageError, setImageError] = useState(false);
+  const { hasViewed } = useViewedPictureIds();
+  const isOneTimeViewed =
+    profile.picturePrivacy === "one_time" &&
+    (!!profile.picturesViewed || hasViewed(profile.id));
+  const isPrivate = profile.picturePrivacy === "private";
+  const showImage =
+    !imageError && !!profile.picture &&
+    (profile.picturePrivacy === "always" || isPrivate ||
+      profile.picturePrivacy === "one_time");
+  const blur = isOneTimeViewed ? 28 : isPrivate ? 15 : 0;
+  const webBlur = Platform.OS === "web" && blur > 0
+    ? ({ filter: `blur(${blur}px)`, transform: [{ scale: 1.35 }] } as ViewStyle)
+    : undefined;
+
+  useEffect(() => {
+    setImageError(false);
+  }, [profile.picture]);
+
+  return (
+    <View style={styles.selectionCardShadow}>
+      <TouchableOpacity
+        style={styles.selectionCard}
+        onPress={() => onSelect(profile)}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={`Select ${profile.name}`}
+      >
+        {showImage ? (
+          <>
+            <View style={[StyleSheet.absoluteFillObject, webBlur]}>
+              <Image
+                source={{ uri: profile.picture }}
+                style={styles.selectionImage}
+                resizeMode="cover"
+                blurRadius={Platform.OS === "web" ? 0 : blur}
+                onError={() => setImageError(true)}
+              />
+            </View>
+            {isPrivate && (
+              <View style={styles.privacyOverlay} pointerEvents="none">
+                <Ionicons name="lock-closed" size={24} color="#fff" />
+              </View>
+            )}
+            {isOneTimeViewed && <SeenPhotoTile compact />}
+          </>
+        ) : (
+          <View style={styles.selectionPlaceholder}>
+            <Ionicons name="person" size={36} color="#b8babe" />
+          </View>
+        )}
+        <View style={styles.selectionFooter}>
+          <Text style={styles.selectionName} numberOfLines={1}>
+            {profile.name}
+          </Text>
+          <View style={styles.selectionFooterRow}>
+            <Text style={styles.selectionAge} numberOfLines={1}>
+              {calculateAge(profile.dob)} y/o
+            </Text>
+            <TouchableOpacity
+              style={styles.selectionArrow}
+              onPress={(event) => {
+                event.stopPropagation();
+                onView(profile);
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${profile.name}'s profile`}
+              hitSlop={4}
+            >
+              <Ionicons name="chevron-forward" size={15} color="#444" />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 export default function ProfileGridSelectionModal({
   visible,
   currentUserGender,
@@ -80,7 +172,6 @@ export default function ProfileGridSelectionModal({
   onSelect,
   onCancel,
 }: ProfileGridSelectionModalProps) {
-  const { cardWidthPercent } = useProfileGridLayout();
   const { hasViewed } = useViewedPictureIds();
   const [profiles, setProfiles] = useState<DatabaseProfile[]>([]);
   const [filteredProfiles, setFilteredProfiles] = useState<DatabaseProfile[]>(
@@ -596,7 +687,8 @@ export default function ProfileGridSelectionModal({
           />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search by name..."
+            placeholder="Search"
+            placeholderTextColor="#929292"
             value={searchQuery}
             onChangeText={setSearchQuery}
             autoCapitalize="words"
@@ -636,13 +728,6 @@ export default function ProfileGridSelectionModal({
           </View>
         )}
 
-        {/* Results Count */}
-        <View style={styles.resultsCount}>
-          <Text style={styles.resultsText}>
-            {filteredProfiles.length} profiles available
-          </Text>
-        </View>
-
         {/* Profile Grid */}
         {loading ? (
           <View style={styles.loadingContainer}>
@@ -663,31 +748,23 @@ export default function ProfileGridSelectionModal({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {filteredProfiles.map((dbProfile) => {
-              const profile = transformProfile(dbProfile);
-              return (
-                <ProfileCard
-                  key={profile.id}
-                  profile={profile}
-                  onPress={handleSelectProfile}
-                  cardWidthPercent={cardWidthPercent}
-                  renderOverlay={
-                    <TouchableOpacity
-                      style={styles.viewPill}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        handleViewProfile(profile);
-                      }}
-                      activeOpacity={0.8}
-                      hitSlop={4}
-                      accessibilityLabel={`View ${profile.name}'s profile`}
-                    >
-                      <Ionicons name="eye-outline" size={14} color="#fff" />
-                    </TouchableOpacity>
-                  }
-                />
-              );
-            })}
+            {Array.from({ length: Math.ceil(filteredProfiles.length / 3) }, (_, rowIndex) => (
+              <View key={rowIndex} style={styles.profileRow}>
+                {filteredProfiles.slice(rowIndex * 3, rowIndex * 3 + 3).map((dbProfile) => (
+                  <SelectionProfileCard
+                    key={dbProfile.id}
+                    profile={transformProfile(dbProfile)}
+                    onSelect={handleSelectProfile}
+                    onView={handleViewProfile}
+                  />
+                ))}
+                {Array.from({
+                  length: 3 - filteredProfiles.slice(rowIndex * 3, rowIndex * 3 + 3).length,
+                }, (_, index) => (
+                  <View key={`empty-${index}`} style={styles.emptyCardSlot} />
+                ))}
+              </View>
+            ))}
           </ScrollView>
         )}
       </View>
@@ -715,42 +792,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: "#eee",
+    borderBottomColor: "#ededed",
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#222",
+    fontSize: 21,
+    fontWeight: "600",
+    color: "#111",
   },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
-    margin: 16,
-    paddingHorizontal: 12,
-    backgroundColor: "#f5f5f5",
-    borderRadius: 10,
+    marginHorizontal: 14,
+    marginTop: 12,
+    marginBottom: 14,
+    paddingHorizontal: 13,
+    backgroundColor: "#efefef",
+    borderRadius: 11,
+    minHeight: 42,
   },
   searchIcon: {
     marginRight: 8,
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: "#333",
+    paddingVertical: 8,
+    fontSize: 19,
+    color: "#222",
   },
   filterButton: {
     padding: 8,
-  },
-  resultsCount: {
-    paddingHorizontal: 16,
-    marginBottom: 8,
-  },
-  resultsText: {
-    fontSize: 14,
-    color: "#666",
   },
   loadingContainer: {
     flex: 1,
@@ -761,19 +833,96 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   profilesGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-start",
-    padding: 16,
-    gap: 12,
+    paddingHorizontal: 15,
+    paddingTop: 1,
+    paddingBottom: 16,
+    gap: 13,
   },
-  viewPill: {
+  profileRow: {
+    flexDirection: "row",
+    gap: 13,
+  },
+  emptyCardSlot: {
+    flex: 1,
+    minWidth: 0,
+  },
+  selectionCardShadow: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 17,
+    backgroundColor: "#e3e4e5",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  selectionCard: {
+    width: "100%",
+    aspectRatio: 0.67,
+    minHeight: 120,
+    borderRadius: 17,
+    overflow: "hidden",
+    backgroundColor: "#e3e4e5",
+    position: "relative",
+  },
+  selectionImage: {
+    width: "100%",
+    height: "100%",
+  },
+  selectionPlaceholder: {
+    ...StyleSheet.absoluteFillObject,
+    bottom: "35%",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.55)",
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    backgroundColor: "#e3e4e5",
+  },
+  privacyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(0,0,0,0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    bottom: "35%",
+  },
+  selectionFooter: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(42,45,48,0.68)",
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 6,
+    minHeight: 52,
+    justifyContent: "center",
+    gap: 1,
+  },
+  selectionName: {
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: "600",
+    color: "#fff",
+  },
+  selectionFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 2,
+  },
+  selectionAge: {
+    flex: 1,
+    color: "#f5f5f5",
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: "400",
+  },
+  selectionArrow: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.68)",
   },
   emptyState: {
     width: "100%",
