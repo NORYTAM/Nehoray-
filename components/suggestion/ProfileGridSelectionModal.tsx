@@ -116,7 +116,7 @@ function SelectionProfileCard({
       >
         {showImage ? (
           <>
-            <View style={[StyleSheet.absoluteFillObject, webBlur]}>
+            <View style={[StyleSheet.absoluteFill, webBlur]}>
               <Image
                 source={{ uri: profile.picture }}
                 style={styles.selectionImage}
@@ -871,14 +871,14 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   selectionPlaceholder: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     bottom: "35%",
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#e3e4e5",
   },
   privacyOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.3)",
     alignItems: "center",
     justifyContent: "center",
