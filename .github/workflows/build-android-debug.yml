@@ -1,0 +1,113 @@
+name: Build Android Debug APK (development)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - security/privacy-state-hardening
+    paths:
+      - "app/**"
+      - "assets/**"
+      - "components/**"
+      - "hooks/**"
+      - "lib/**"
+      - "supabase/**"
+      - "app.json"
+      - "eas.json"
+      - "package.json"
+      - "package-lock.json"
+      - "yarn.lock"
+      - ".github/workflows/build-android-debug.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build separate development debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          test -n "$SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$SDKMANAGER" --version
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Set separate test application identity (build only)
+        run: |
+          node - <<'NODE'
+          const fs = require("fs");
+          const config = JSON.parse(fs.readFileSync("app.json", "utf8"));
+          config.expo.name = "Zivug Mishamayim Test";
+          config.expo.android.package = "com.zivugmishamayim.test";
+          config.expo.scheme = "shiduchimapp-test";
+          delete config.expo.android.intentFilters;
+          fs.writeFileSync("app.json", JSON.stringify(config, null, 2));
+          NODE
+
+      - name: Type-check application
+        run: npx tsc --noEmit
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install --non-interactive
+
+      - name: Build development debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Verify debug APK identity and signature
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.zivugmishamayim.test'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          mkdir -p artifacts
+          cp "$APK" artifacts/Zivug-Mishamayim-Debug.apk
+          sha256sum artifacts/Zivug-Mishamayim-Debug.apk
+
+      - name: Upload verified debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zivug-Mishamayim-Debug-APK
+          path: artifacts/Zivug-Mishamayim-Debug.apk
+          if-no-files-found: error
+          retention-days: 30
