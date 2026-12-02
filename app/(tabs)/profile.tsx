@@ -151,12 +151,13 @@ export default function ProfileScreen() {
   );
 
   // ── React Query — shared with connect.tsx via same key ────────────────────
-  const { data: profileResult, isLoading: initialLoading, refetch: reloadProfile } = useQuery({
+  const { data: profileResult, isLoading: initialLoading, isError: profileQueryError, refetch: reloadProfile } = useQuery({
     queryKey: ['my_profile'],
     queryFn: () => profileService.getProfile(),
     staleTime: 5 * 60 * 1000,
   });
 
+  const profileLoadFailed = profileQueryError || profileResult?.success === false;
   const [existingProfile, setExistingProfile] = useState<Profile | null>(null);
   const [profileStatus, setProfileStatus] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [rejectionReason, setRejectionReason] = useState<string>();
@@ -197,6 +198,7 @@ export default function ProfileScreen() {
       setSelectedRole(profile.role as 'single' | 'matchmaker');
       setSelectedGender(profile.gender as 'male' | 'female');
       setHasSubmitted(true);
+      setShowSetupModal(false);
       if (profile.status === 'pending' || profile.status === 'rejected') {
         setShowStatusModal(true);
       }
@@ -207,9 +209,8 @@ export default function ProfileScreen() {
       setShowSetupModal(true);
       setSetupStep(1);
     } else if (profileResult && !profileResult.success) {
-      // Transient error (e.g. brief "not authenticated" right after login) — do NOT open
-      // the setup modal, which would incorrectly start the account-creation flow.
-      // The React Query will retry and the correct state will arrive shortly.
+      // Failed reads are not evidence of a new account.
+      setShowSetupModal(false);
     }
   }, [profileResult]);
 
@@ -481,6 +482,19 @@ export default function ProfileScreen() {
 
   if (!isTabVisible) {
     return null;
+  }
+
+  if (profileLoadFailed) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>Your profile could not be loaded. Please try again. Do not create a new profile if you already have one.</Text>
+          <TouchableOpacity style={styles.changeButton} onPress={() => { void reloadProfile(); }}>
+            <Text style={styles.changeButtonText}>Try again</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   if (showSetupModal && Platform.OS === "web") {

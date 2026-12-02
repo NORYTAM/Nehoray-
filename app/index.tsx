@@ -22,6 +22,7 @@ export default function Index() {
   const { session, loading: authLoading } = useAuth();
   const [routePending, setRoutePending] = useState(true);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
 
   useEffect(() => {
     if (authLoading) return;
@@ -89,8 +90,12 @@ export default function Index() {
             openReset();
             return;
           }
-          // success with no profile row (PGRST116) OR all retries exhausted —
-          // go to the profile tab so the user can create / retry there
+          if (!profileResult.success) {
+            setRouteError("Your profile could not be loaded. Please try again. Do not create a new profile if you already have one.");
+            setRoutePending(false);
+            return;
+          }
+          // Only a successful lookup with no profile may enter setup.
           router.replace("/(tabs)/profile");
         }
       } catch (e) {
@@ -107,7 +112,7 @@ export default function Index() {
     return () => {
       cancelled = true;
     };
-  }, [session, authLoading]);
+  }, [session, authLoading, retryAttempt]);
 
   if (authLoading || routePending) {
     return (
@@ -143,10 +148,10 @@ export default function Index() {
           <Text style={styles.errorText}>{routeError}</Text>
           <TouchableOpacity
             style={styles.retryButton}
-            onPress={() => router.replace("/auth/login")}
+            onPress={() => setRetryAttempt((value) => value + 1)}
             activeOpacity={0.85}
           >
-            <Text style={styles.retryLabel}>Go to login</Text>
+            <Text style={styles.retryLabel}>Try again</Text>
           </TouchableOpacity>
         </View>
       </LinearGradient>

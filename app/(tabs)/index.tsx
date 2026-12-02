@@ -65,6 +65,7 @@ export default function HomeScreen() {
     hasMore,
     loadMore,
     loading,
+    loadFailed,
     refreshing,
     searchQuery,
     filterState,
@@ -535,6 +536,15 @@ export default function HomeScreen() {
               <View style={styles.loadingContainer}>
                 <ActivityIndicator size="large" color="#1293DA" />
                 <Text style={styles.loadingText}>Loading profiles...</Text>
+              </View>
+            ) : loadFailed ? (
+              <View style={styles.emptyContainer}>
+                <Ionicons name="alert-circle-outline" size={80} color="#ccc" />
+                <Text style={styles.emptyText}>Unable to load profiles</Text>
+                <Text style={styles.emptySubtext}>Please try refreshing. Your existing profile and matches are not changed by this error.</Text>
+                <TouchableOpacity onPress={() => { void onRefresh(); }}>
+                  <Text style={styles.emptyText}>Try again</Text>
+                </TouchableOpacity>
               </View>
             ) : filteredProfiles.length === 0 ? (
               <View style={styles.emptyContainer}>

@@ -102,6 +102,10 @@ async function fetchHomeData() {
     pictureViewService.getViewedProfiles(),
     supabase.from('admin_users').select('user_id'),
   ]);
+  if (!currentProfileResult.success || profilesQuery.error) {
+    // Never turn a failed authorized read into a successful empty directory.
+    throw new Error('Unable to load profiles. Please try again.');
+  }
   return { currentProfileResult, profilesQuery, viewedResult, adminUsersQuery };
 }
 
@@ -246,7 +250,7 @@ export function useHomeProfiles() {
   const { viewedIds } = useViewedPictureIds();
 
   // ── React Query fetch ────────────────────────────────────────────────────
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['home_profiles'],
     queryFn: fetchHomeData,
     staleTime: 2 * 60 * 1000,
@@ -616,6 +620,7 @@ export function useHomeProfiles() {
     visibleProfiles,
     hasMore,
     loadMore,
+    loadFailed: isError,
     loading: isLoading,   // false on every tab revisit — data serves from cache
     refreshing,
     searchQuery,
